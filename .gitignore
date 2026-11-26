@@ -3,10 +3,8 @@ __pycache__/
 *.log
 
 # scenes, data and trained models live outside this repository (shipped as release zips) -- never commit them
-*.usd
-*.usda
+
 *.usdc
-*.png
 !*/data/icon.png
 *.jpg
 *.pt

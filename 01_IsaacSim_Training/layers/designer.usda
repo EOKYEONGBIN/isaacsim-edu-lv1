@@ -1,0 +1,27 @@
+#usda 1.0
+(
+    doc = "designer 레이어: 구 = 빨강, DesignerCube 추가"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def "World"
+{
+    def "Station_05_Layer"
+    {
+        over "LayerSphere"
+        {
+            color3f[] primvars:displayColor = [(0.9, 0.15, 0.15)]
+        }
+
+        def Cube "DesignerCube"
+        {
+            color3f[] primvars:displayColor = [(0.9, 0.15, 0.15)]
+            double size = 1
+            float3 xformOp:scale = (0.8, 0.8, 0.8)
+            double3 xformOp:translate = (2.4, 0, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+}
+
