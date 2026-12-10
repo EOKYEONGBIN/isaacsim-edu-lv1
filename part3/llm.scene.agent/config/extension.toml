@@ -1,0 +1,29 @@
+[package]
+version = "0.1.0"
+title = "LLM Scene Agent"
+description = "Inspect and manipulate the Isaac Sim scene in natural language via in-house LLM (gpt-oss-120b) tool calling"
+category = "Simulation"
+keywords = ["llm", "agent", "isaac"]
+
+[dependencies]
+"omni.kit.uiapp" = {}
+"omni.appwindow" = {}
+"omni.usd" = {}
+"omni.timeline" = {}
+"omni.kit.commands" = {}
+"omni.kit.viewport.utility" = {}
+"omni.kit.viewport.window" = {}
+"omni.kit.raycast.query" = {}  # viewport focus: line-of-sight check
+
+# run_python에 미리 import하는 Isaac Sim 6.2 모듈 (py_runner._PRELUDE)
+ 
+"isaacsim.core.experimental.utils" = {}
+"isaacsim.core.experimental.prims" = {}
+"isaacsim.core.experimental.objects" = {}
+"isaacsim.core.experimental.materials" = {}
+"isaacsim.core.simulation_manager" = {}
+"isaacsim.core.rendering_manager" = {}
+"isaacsim.storage.native" = {}
+
+[[python.module]]
+name = "llm_scene_agent"

@@ -1,0 +1,15 @@
+[package]
+version = "0.2.0"
+title = "Pipe Router"
+description = "Orthogonal pipe routing on a Hanan lattice or voxel grid with elbow penalty, and negotiated (PathFinder) routing of many pipes at once. Avoids scene geometry and writes pipes back to USD."
+category = "Simulation"
+keywords = ["pipe", "routing", "path finding", "hanan grid", "pathfinder"]
+readme = "docs/README.md"
+
+[dependencies]
+"omni.kit.uiapp" = {}
+"omni.usd" = {}
+"omni.timeline" = {}
+
+[[python.module]]
+name = "findingroute.pipe_router"
