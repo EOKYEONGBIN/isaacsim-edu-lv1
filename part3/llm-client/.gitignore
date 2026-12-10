@@ -1,0 +1,2 @@
+# API key file: copy it onto each trainee PC by hand, never commit
+llm_config.json
