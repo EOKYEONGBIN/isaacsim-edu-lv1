@@ -2,29 +2,35 @@
 
 Isaac Sim reports many failures only in the console, not as Python exceptions: a missing asset, a wrong
 prim path, a PhysX setup problem, a tensor call before play. run_python's stdout does not contain them.
-This module keeps a ring buffer of carb log messages (same hook as isaacsim.code_editor.python_server)
-so that
+This module keeps a ring buffer of console messages so that
 - run_python can attach the warnings/errors logged while the LLM's code ran (collect),
 - the LLM can read later logs, e.g. during simulation or after the user's own UI actions (read_console),
 - a new turn can mention errors that appeared since the previous turn (new_since_last_turn).
+
+It reads the Kit log file (setting /log/file) instead of registering a Python carb logger
+(carb.logging.add_logger). A Python logger makes every C++ thread that logs take the GIL while holding
+carb's logger lock; with the main thread holding the GIL and logging (or waiting on that thread) Isaac Sim
+freezes. NVIDIA's python_server ships that hook off by default for this reason ("may cause the application
+to freeze"). The file is read only from the main thread, on demand: no callback, no extra lock order.
 """
 import collections
 import itertools
+import os
 import re
 import threading
 import time
 
 try:
     import carb
-    import carb.logging
-    _LEVELS = {carb.logging.LEVEL_VERBOSE: "V", carb.logging.LEVEL_INFO: "I", carb.logging.LEVEL_WARN: "W",
-               carb.logging.LEVEL_ERROR: "E", carb.logging.LEVEL_FATAL: "F"}
-    WARN = carb.logging.LEVEL_WARN
-    INFO = carb.logging.LEVEL_INFO
+    import carb.settings
 except ImportError:  # standalone test without Kit
     carb = None
-    _LEVELS = {-2: "V", -1: "I", 0: "W", 1: "E", 2: "F"}
-    WARN, INFO = 0, -1
+
+_LEVELS = {-2: "V", -1: "I", 0: "W", 1: "E", 2: "F"}  # same values as carb.logging.LEVEL_*
+WARN, INFO = 0, -1
+_FILE_LEVELS = {"Verbose": -2, "Info": -1, "Warning": 0, "Warn": 0, "Error": 1, "Fatal": 2}
+# 2026-12-11T05:57:06Z [18,124ms] [Warning] [omni.foo] message
+_LINE = re.compile(r"^\S+ \[[\d,.]+\s*m?s\] \[(\w+)\] \[([^\]]*)\] ?(.*)$")
 
 BUFFER = 3000          # messages kept in memory
 MAX_LINE = 400         # characters per message sent to the LLM
@@ -65,52 +71,99 @@ _buf = collections.deque(maxlen=BUFFER)  # (seq, time, level, source, message)
 _seq = itertools.count(1)
 _last = 0                 # seq of the newest message
 _turn_mark = 0            # seq at the end of the previous agent turn
-_lock = threading.Lock()
-_handle = None
-_logging = None
+_lock = threading.Lock()  # pure-Python lock, never held while carb logs
+_path = None              # Kit log file
+_pos = 0                  # bytes of the file already read
+_partial = b""            # last line, not finished yet
+_open_msg = None          # [level, source, text] of the last message (continuation lines are appended)
+MAX_READ = 4 * 1024 * 1024  # per poll: after a huge burst keep only the newest part
 
 
-def _on_log(source, level, filename, line_number, message):
-    """carb logger callback. May run on any thread: keep it cheap, never log from here."""
-    global _last
+def _log_path():
     try:
-        if level < INFO or not message:
-            return
-        src = source or ""
-        if src.startswith(OWN_SOURCES):
-            return
-        with _lock:
-            _last = next(_seq)
-            _buf.append((_last, time.time(), level, src, str(message).strip()))
+        p = carb.settings.get_settings().get("/log/file")
+        if p and "${" in p:
+            import carb.tokens as _tokens  # "as": a bare `import carb.tokens` would make carb local here
+            p = _tokens.get_tokens_interface().resolve(p)
+        return p if p and os.path.isfile(p) else None
     except Exception:
-        pass
+        return None
+
+
+def _flush_open():
+    global _last, _open_msg
+    if _open_msg is None:
+        return
+    level, src, text = _open_msg
+    _open_msg = None
+    if level < INFO or not text or src.startswith(OWN_SOURCES):
+        return
+    _last = next(_seq)
+    _buf.append((_last, time.time(), level, src, text.strip()))
+
+
+def _poll():
+    """Read what Kit appended to its log file since the last call (main thread, cheap when nothing new)."""
+    global _pos, _partial, _open_msg, _path
+    if carb is None:
+        return
+    with _lock:
+        if _path is None:
+            _path = _log_path()
+            if _path is None:
+                return
+            _pos = os.path.getsize(_path)  # like the old hook: only what is logged from now on
+            return
+        try:
+            size = os.path.getsize(_path)
+            if size < _pos:  # file replaced
+                _pos, _partial, _open_msg = 0, b"", None
+            if size == _pos:
+                return
+            start = max(_pos, size - MAX_READ)
+            if start != _pos:
+                _partial, _open_msg = b"", None
+            # share mode: Kit keeps the file open for writing
+            with open(_path, "rb") as f:
+                f.seek(start)
+                data = f.read(size - start)
+            _pos = start + len(data)
+        except OSError:
+            return
+        lines = (_partial + data).split(b"\n")
+        _partial = lines.pop()  # unfinished line: wait for the rest
+        for raw in lines:
+            line = raw.decode("utf-8", "replace").rstrip("\r")
+            m = _LINE.match(line)
+            if m:
+                _flush_open()
+                level = _FILE_LEVELS.get(m.group(1))
+                _open_msg = [level, m.group(2), m.group(3)] if level is not None else None
+            elif _open_msg is not None and line.strip():
+                _open_msg[2] += "\n" + line  # multi-line message (traceback etc.)
+        _flush_open()
 
 
 def start():
-    """Subscribe to the carb log (extension startup)."""
-    global _handle, _logging
-    if carb is None or _handle is not None:
-        return
-    _logging = carb.logging.acquire_logging()
-    _handle = _logging.add_logger(_on_log)
+    """Extension startup: remember where the log file is now; later messages are collected."""
+    global _path
+    _path = None
+    _poll()
 
 
 def stop():
-    global _handle, _logging
-    if _logging is not None and _handle is not None:
-        try:
-            _logging.remove_logger(_handle)
-        except Exception:
-            pass
-    _handle = _logging = None
+    global _path, _partial, _open_msg
+    _path, _partial, _open_msg = None, b"", None
 
 
 def mark():
     """Current position; pass it to collect() later to get only what was logged after it."""
+    _poll()
     return _last
 
 
 def _entries(since=0, min_level=WARN, contains=None):
+    _poll()
     with _lock:
         items = [e for e in _buf if e[0] > since and e[2] >= min_level]
     if contains:
@@ -181,4 +234,5 @@ def new_since_last_turn():
 
 def end_turn():
     global _turn_mark
+    _poll()
     _turn_mark = _last

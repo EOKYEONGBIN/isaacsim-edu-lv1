@@ -209,7 +209,9 @@ LLM은 `find_prims`로 경로를 찾은 뒤 `viewport(action="focus", paths=[...
 
 ### 콘솔 로그 활용 (`console_log.py`)
 Isaac Sim은 많은 실패(잘못된 에셋 경로·프림 경로, PhysX 설정 문제, 재생 전 텐서 호출)를 예외가 아닌 **콘솔 로그로만** 알린다.
-- 확장 시작부터 carb 로그를 링 버퍼(3000개)에 저장 (NVIDIA `python_server`와 같은 `add_logger` 방식)
+- 확장 시작부터 Kit 로그 파일(`/log/file`)에 새로 쌓인 줄을 필요할 때 읽어 링 버퍼(3000개)에 저장.
+  `carb.logging.add_logger`(파이썬 콜백)는 쓰지 않는다: 다른 스레드의 로그가 GIL을 기다리며 carb 로그 잠금을 쥐고 있어
+  Isaac Sim이 멈출 수 있다(NVIDIA `python_server`도 같은 이유로 기본 꺼둠)
 - `run_python` 결과에 **실행 중 찍힌 경고·오류(`console`)와 해결 힌트(`console_hints`)** 자동 첨부.
   예외 없이 끝났는데 오류 로그가 있으면 `warning`을 붙여 "성공"으로 보고하지 않게 함
 - 새 질문 때 지난 답 이후(시뮬레이션·사용자 직접 조작) 쌓인 오류 개수를 LLM에게 한 줄로 알림
