@@ -29,7 +29,12 @@ def _import_llm_client(ext_id):
     확장을 재로드할 때마다 파일에서 새로 읽으므로, llm_client.py 수정이나 LLM_CLIENT_DIR 변경이 바로 반영된다."""
     import importlib.util
     ext_path = omni.kit.app.get_app().get_extension_manager().get_extension_path(ext_id)
-    client_dir = os.environ.get("LLM_CLIENT_DIR") or os.path.normpath(os.path.join(ext_path, "..", "..", "llm-client"))
+    # LLM_CLIENT_DIR > 확장 옆 폴더(part3/llm-client) > 두 단계 위(exts 폴더 옆의 llm-client)
+    client_dir = os.environ.get("LLM_CLIENT_DIR")
+    if not client_dir:
+        candidates = [os.path.normpath(os.path.join(ext_path, "..", "llm-client")),
+                      os.path.normpath(os.path.join(ext_path, "..", "..", "llm-client"))]
+        client_dir = next((d for d in candidates if os.path.isfile(os.path.join(d, "llm_client.py"))), candidates[-1])
     path = os.path.join(client_dir, "llm_client.py")
     if not os.path.isfile(path):
         raise FileNotFoundError(f"llm_client.py가 없습니다: {path}")
